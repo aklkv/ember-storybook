@@ -116,6 +116,52 @@ export function staticProperties(node: unknown): Record<string, unknown> {
     : {};
 }
 
+/**
+ * The names of an object literal's properties, static or not: undefined when a
+ * spread or computed key hides some.
+ */
+export function propertyNames(node: unknown): string[] | undefined {
+  if (node === undefined) return [];
+  if (!isNode(node) || node.type !== 'ObjectExpression') return undefined;
+
+  const names = new Set<string>();
+
+  for (const property of node.properties as Node[]) {
+    const keys =
+      property.type === 'SpreadElement'
+        ? propertyNames(property.argument)
+        : [propertyKey(property)];
+
+    if (keys === undefined) return undefined;
+
+    for (const key of keys) {
+      if (key === undefined) return undefined;
+
+      names.add(key);
+    }
+  }
+
+  return [...names];
+}
+
+/**
+ * `base`'s args under the story's own, without those the story sets (`names`)
+ * to a value that isn't static. Where a spread hides the names, any of the
+ * base's could be set again, so only the story's own are left.
+ */
+export function mergeArgs(
+  base: Record<string, unknown>,
+  own: Record<string, unknown>,
+  names: string[] | undefined
+): Record<string, unknown> {
+  if (names === undefined) return own;
+
+  return {
+    ...Object.fromEntries(Object.entries(base).filter(([name]) => !names.includes(name))),
+    ...own
+  };
+}
+
 function staticPropertyNode(node: unknown, name: string): Node | undefined {
   if (!isNode(node) || node.type !== 'ObjectExpression') return undefined;
 

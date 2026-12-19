@@ -7,7 +7,7 @@ import { sanitize, storyNameFromExport } from 'storybook/internal/csf';
 import { loadCsf, type StaticMeta, type StaticStory } from 'storybook/internal/csf-tools';
 
 import { Default, type ExportedName, normalizeFilePath } from './shared';
-import { docsDescription, staticProperties } from './static-value';
+import { docsDescription, mergeArgs, propertyNames, staticProperties } from './static-value';
 
 import type {
   AssignmentTargetProperty,
@@ -97,6 +97,8 @@ export interface StoryFile {
 
 export interface StaticDocs {
   args: Record<string, unknown>;
+  /** Every arg the annotations set, static or not; undefined when a spread hides some. */
+  argNames?: string[];
   description?: string;
 }
 
@@ -331,6 +333,7 @@ export function parseStoryFile(storyPath: string): StoryFile | undefined {
     storyAnnotations = csf._storyAnnotations;
     docs = {
       args: staticProperties(csf._metaAnnotations.args),
+      argNames: propertyNames(csf._metaAnnotations.args),
       description: docsDescription(csf._metaAnnotations.parameters, 'component'),
       // Keyed by export name: a story's `name` is its display name
       // (`WithLayer` -> "With Layer").
@@ -342,6 +345,7 @@ export function parseStoryFile(storyPath: string): StoryFile | undefined {
             story.id,
             {
               args: staticProperties(annotations.args),
+              argNames: propertyNames(annotations.args),
               description: docsDescription(annotations.parameters, 'story')
             }
           ];
@@ -359,6 +363,8 @@ export function parseStoryFile(storyPath: string): StoryFile | undefined {
   const storiesByExport = new Map<string, StaticStory & { inlineTemplate?: string }>();
   // `export const RTL = LTR.extend({ … })` → RTL → LTR
   const extendedStories = new Map<string, string>();
+  // `export const B = { ...A }`: the spread can bring in args
+  const spreadStories = new Set<string>();
   // Inside the meta's declaration (`export default { … }` or the meta variable),
   // and inside its `render`
   let metaDepth = 0;
@@ -431,6 +437,15 @@ export function parseStoryFile(storyPath: string): StoryFile | undefined {
         init.callee.property.name === 'extend'
       ) {
         extendedStories.set(name, init.callee.object.name);
+      }
+
+      const annotations = init?.type === 'CallExpression' ? init.arguments[0] : init;
+
+      if (
+        annotations?.type === 'ObjectExpression' &&
+        annotations.properties.some((property) => property.type === 'SpreadElement')
+      ) {
+        spreadStories.add(name);
       }
 
       exportStack.push(story);
@@ -532,6 +547,39 @@ export function parseStoryFile(storyPath: string): StoryFile | undefined {
 
   for (const [name, story] of storiesByExport) {
     story.inlineTemplate ??= inheritedTemplate(name, new Set([name]));
+  }
+
+  // A story's args include those it inherits through `extend()`. Their names
+  // are unknown where a spread, or a story without docs, hides some.
+  const inheritedArgs = (name: string, seen: Set<string>): StaticDocs => {
+    const id = storiesByExport.get(name)?.id;
+
+    if (id === undefined || !Object.hasOwn(docs.stories, id)) return { args: {} };
+
+    const own = docs.stories[id];
+    const argNames =
+      spreadStories.has(name) && !storyAnnotations[name]?.args ? undefined : own.argNames;
+    const base = extendedStories.get(name);
+
+    if (!base || seen.has(base)) return { args: own.args, argNames };
+
+    const inherited = inheritedArgs(base, seen.add(base));
+
+    return {
+      args: mergeArgs(inherited.args, own.args, argNames),
+      argNames:
+        inherited.argNames && argNames
+          ? [...new Set([...inherited.argNames, ...argNames])]
+          : undefined
+    };
+  };
+
+  const storyArgs = [...storiesByExport]
+    .filter(([, story]) => Object.hasOwn(docs.stories, story.id))
+    .map(([name, story]) => [story.id, inheritedArgs(name, new Set([name]))] as const);
+
+  for (const [id, { args, argNames }] of storyArgs) {
+    Object.assign(docs.stories[id], { args, argNames });
   }
 
   // ── 3. Resolve component ──

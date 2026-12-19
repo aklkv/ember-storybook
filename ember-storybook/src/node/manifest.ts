@@ -5,6 +5,7 @@ import { componentSource, resolveTemplateArgs } from '../client/docs/source-code
 import { resolveTsconfigBase, runTypeDoc } from './docgen/docgen';
 import { parseStoryFile, type StoryFile } from './parser';
 import { Default } from './shared';
+import { mergeArgs } from './static-value';
 
 import type { BlockInfo, BlockParam, ComponentSignature } from 'ember-docgen';
 import type { ComponentManifest, ComponentsManifest, IndexEntry } from 'storybook/internal/types';
@@ -221,8 +222,17 @@ export function storyExamples(
           // the story's own part of the id has to match.
           parsed?.stories.find((candidate) => storyPart(candidate.id) === storyPart(entry.id));
         const docs = parsed?.docs.stories[story?.id ?? entry.id];
-        const args = { ...parsed?.docs.args, ...docs?.args };
-        // Every arg counts as known, so a value a snippet can't print stays a binding.
+        // An arg set to a value that isn't static, such as a `fn()` spy, stays a
+        // binding, as every arg counts as known.
+        const args = {
+          ...Object.fromEntries(
+            [...(parsed?.docs.argNames ?? []), ...(docs?.argNames ?? [])].map((name) => [
+              name,
+              undefined
+            ])
+          ),
+          ...mergeArgs(parsed?.docs.args ?? {}, docs?.args ?? {}, docs ? docs.argNames : [])
+        };
         const argTypes = Object.fromEntries(Object.keys(args).map((name) => [name, { name }]));
         const snippet = story?.inlineTemplate
           ? resolveTemplateArgs(story.inlineTemplate, args)

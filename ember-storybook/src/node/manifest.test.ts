@@ -188,7 +188,7 @@ describe('storyExamples', () => {
       ] as StoryFile['stories'],
       docs: {
         args: { label: 'Fruit' },
-        stories: { 'list--plain': { args: {}, description: 'Plain' } }
+        stories: { 'list--plain': { args: {}, argNames: [], description: 'Plain' } }
       }
     });
     const component = { name: 'List', signature: undefined };
@@ -213,6 +213,44 @@ describe('storyExamples', () => {
         description: 'Plain',
         snippet: '<List @label="Fruit" />'
       }
+    ]);
+  });
+});
+
+describe('storyExamples and args a story sets', () => {
+  const template =
+    '<List @label={{args.label}} @onSelect={{args.onSelect}} @title={{args.title}} />';
+  const examples = (stories: StoryFile['docs']['stories']) =>
+    storyExamples(
+      storyFile({
+        stories: Object.keys(stories)
+          .filter((id) => id.endsWith('template'))
+          .map((id) => ({ id, inlineTemplate: template })) as StoryFile['stories'],
+        docs: { args: { label: 'Fruit' }, argNames: ['label', 'onSelect'], stories }
+      }),
+      { name: 'List', signature: undefined },
+      Object.keys(stories).map((id) => entry(id))
+    ).map((example) => example.snippet);
+
+  test('binds an arg set to a value it cannot read, over the meta’s', () => {
+    expect(
+      examples({
+        'list--template': { args: {}, argNames: [] },
+        'list--spy-template': { args: {}, argNames: ['label'] },
+        'list--plain': { args: {}, argNames: [] },
+        'list--spy': { args: {}, argNames: ['label'] }
+      })
+    ).toEqual([
+      '<List @label="Fruit" @onSelect={{@onSelect}} @title={{@title}} />',
+      '<List @label={{@label}} @onSelect={{@onSelect}} @title={{@title}} />',
+      '<List @label="Fruit" @onSelect={{@onSelect}} />',
+      '<List @label={{@label}} @onSelect={{@onSelect}} />'
+    ]);
+  });
+
+  test('drops the meta’s values where a spread hides what the story sets', () => {
+    expect(examples({ 'list--spread': { args: { title: 'Mine' } } })).toEqual([
+      '<List @label={{@label}} @onSelect={{@onSelect}} @title="Mine" />'
     ]);
   });
 });
